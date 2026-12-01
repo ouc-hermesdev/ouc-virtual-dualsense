@@ -187,10 +187,10 @@ SetupChoice choose_setup_action() {
   const bool installed = vds_is_installed();
   const TASKDIALOG_BUTTON buttons[] = {
       {kInstallButton,
-       installed ? L"Install or update vDS\\nKeep controller settings and update the application."
-                 : L"Install vDS\\nInstall vDS and its required components."},
+       installed ? L"Install or update vDS\nKeep controller settings and update the application."
+                 : L"Install vDS\nInstall vDS and its required components."},
       {kUninstallButton,
-       L"Uninstall vDS\\nRemove the application and service; keep shared USB/IP and HidHide drivers."},
+       L"Uninstall vDS\nRemove the application and service; keep shared USB/IP and HidHide drivers."},
   };
 
   TASKDIALOGCONFIG dialog{};
