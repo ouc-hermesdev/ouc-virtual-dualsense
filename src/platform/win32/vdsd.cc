@@ -2680,23 +2680,10 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
         const std::vector<HidBluetoothDevice> hid_devices =
             list_hid_bluetooth_devices();
 
-        // HidHide may make an active interface disappear from discovery.
-        // Keep the automatic selection until the worker exits or an explicit
-        // configuration takes over. Transport I/O detects disconnection.
+        // Only auto-select a single connected standard DualSense when no
+        // explicit configuration exists. Do not persist an implicit selection.
         const bool auto_select = options.auto_attach && db.controllers.empty();
-        const auto auto_worker = std::find_if(
-            workers.begin(), workers.end(), [](const auto &worker) {
-              return worker->auto_selected && !worker->stop_requested.load() &&
-                     !worker->done.load();
-            });
-        if (auto_select && auto_worker != workers.end()) {
-          db.controllers.push_back(vds::ControllerConfig{
-              .address = (*auto_worker)->address,
-              .profile = (*auto_worker)->profile,
-              .ports = {},
-          });
-          ambiguous_auto_selection = false;
-        } else if (auto_select) {
+        if (auto_select) {
           std::vector<std::string> candidates;
           for (const auto &device : hid_devices) {
             if (!device.bluetooth_connected || !device.profile_valid ||
