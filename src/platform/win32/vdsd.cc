@@ -2700,6 +2700,14 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
                         " connected=" +
                         (device.bluetooth_connected ? "yes" : "no") +
                         " HID=" + (device.path.empty() ? "no" : "yes") + "]";
+          // Windows may report the Bluetooth device as connected before the
+          // HID collection becomes visible through SetupAPI. Include the
+          // registry-side HID lookup only for this case so a single service
+          // log tells us whether Windows created the expected device node.
+          if (device.bluetooth_connected && device.path.empty()) {
+            scan_state += " {" + describe_bluetooth_lookup(device.address) +
+                          "}";
+          }
         }
         if (scan_state != last_controller_scan_state) {
           logger.log(vds::LogScope::Bluetooth, vds::LogLevel::Info,
