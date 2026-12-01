@@ -138,6 +138,7 @@ struct Options {
   std::string db_path;
   std::string log_path;
   std::string pipe = kDefaultControlPipe;
+  bool auto_attach = true;
 };
 
 class TimerResolutionGuard {
@@ -410,7 +411,7 @@ Options parse_platform_args(int argc, char **argv) {
   Options options;
   vds::VdsdCommonOptions common = vds::default_vdsd_common_options();
   const std::string platform_options =
-      std::string("[--pipe ") + kDefaultControlPipe + "]";
+      std::string("[--pipe ") + kDefaultControlPipe + "] [--no-auto-attach]";
   const auto next_value = [&](int &index, std::string_view option) {
     if (index + 1 >= argc) {
       throw std::runtime_error(std::string(option) + " requires a value");
@@ -426,6 +427,8 @@ Options parse_platform_args(int argc, char **argv) {
                               platform_options);
         std::exit(0);
       }
+    } else if (arg == "--no-auto-attach") {
+      options.auto_attach = false;
     } else if (arg == "--pipe") {
       options.pipe = next_value(i, arg);
     } else {
@@ -2631,7 +2634,7 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
     if (scan_requested) {
       scan_requested = false;
       try {
-        const vds::ConfigDb db = load_config_db_for_attempt(options, logger);
+        vds::ConfigDb db = load_config_db_for_attempt(options, logger);
         if (!config_load_logged || reload_requested) {
           logger.log(vds::LogScope::Daemon, vds::LogLevel::Info,
                      "loaded controller config count=" +
@@ -2665,6 +2668,30 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
 
         const std::vector<HidBluetoothDevice> hid_devices =
             list_hid_bluetooth_devices();
+
+        // Only auto-select a single connected standard DualSense when no
+        // explicit configuration exists. Do not persist an implicit selection.
+        if (options.auto_attach && db.controllers.empty()) {
+          std::vector<std::string> candidates;
+          for (const auto &device : hid_devices) {
+            if (!device.bluetooth_connected || !device.profile_valid ||
+                device.profile != VDS_PROFILE_DS5 || device.address.empty()) {
+              continue;
+            }
+            const auto address = vds::normalize_bluetooth_address(device.address);
+            if (std::find(candidates.begin(), candidates.end(), address) ==
+                candidates.end()) {
+              candidates.push_back(address);
+            }
+          }
+          if (candidates.size() == 1) {
+            db.controllers.push_back(vds::ControllerConfig{
+                .address = candidates.front(),
+                .profile = vds::ControllerProfile::Ds5,
+                .ports = {},
+            });
+          }
+        }
 
         for (const auto &worker : workers) {
           const bool stale = vds::vdsd_worker_config_is_stale(
