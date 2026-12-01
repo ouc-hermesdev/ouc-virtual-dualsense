@@ -69,10 +69,11 @@ constexpr std::size_t kAudioPrimeChunks = 24;
 constexpr std::size_t kAudioFreshQueueChunks = 48;
 constexpr std::size_t kAudioLowWatermarkChunks = 0;
 constexpr std::size_t kAudioHighWatermarkChunks = 44;
-// Windows submits one 10 ms USB audio OUT URB as 10 x 1 ms isochronous
-// packets. The DS5 descriptor is 4-channel, 16-bit PCM, so the observed
-// 3840-byte URB is exactly 480 frames and maps to one 10 ms Opus block.
-constexpr std::size_t kWindowsPcmWindowFrames = vds::kSpeakerOpusFrames;
+// Windows submits 480 source frames per 10 ms USB audio OUT URB. DualSense BT
+// audio consumes one 480-frame Opus block per 512 source-frame clock interval
+// (10.667 ms), so accumulate 512 PCM frames and resample to the 480-frame
+// Opus block in PcmAudioExtractor.
+constexpr std::size_t kWindowsPcmWindowFrames = 512;
 constexpr int kWindowsHapticsSampleMin = -128;
 constexpr int kWindowsHapticsSampleMax = 127;
 constexpr auto kAudioOutputBaseInterval = std::chrono::microseconds(
@@ -1581,7 +1582,8 @@ Clock::duration flush_pending_audio_chunk(BluetoothTransport &bluetooth,
         chunk.has_haptics_signal = false;
         has_signal = chunk.has_signal;
         packet = state.haptics_builder.build_packet(
-            chunk.haptics, chunk.speaker, state.output_state.state(), true,
+            chunk.haptics, chunk.speaker, state.output_state.state(),
+            state.audio_in_stream_active,
             state.waveout_active ? !state.waveout_speaker_selected
                                  : kWindowsDefaultAudioRouteHeadphones);
         sending_concealment = true;
@@ -1694,7 +1696,8 @@ Clock::duration flush_pending_audio_chunk(BluetoothTransport &bluetooth,
                                      : kWindowsDefaultAudioRouteHeadphones;
       packet = state.haptics_builder.build_packet(haptics, chunk.speaker,
                                                   state.output_state.state(),
-                                                  true, route_headset);
+                                                  state.audio_in_stream_active,
+                                                  route_headset);
       sent_audio_chunk = chunk;
       have_sent_audio_chunk = true;
       scheduled_send_time = state.next_haptics_send_time == Clock::time_point{}
