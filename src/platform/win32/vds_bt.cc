@@ -1144,7 +1144,7 @@ std::vector<HidBluetoothDevice> list_bluetooth_controller_devices() {
           .name = name,
           .profile = profile,
           .profile_valid = true,
-          .bluetooth_connected = false,
+          .bluetooth_connected = info.fConnected != FALSE,
       });
     }
   } while (BluetoothFindNextDevice(find.get(), &info));

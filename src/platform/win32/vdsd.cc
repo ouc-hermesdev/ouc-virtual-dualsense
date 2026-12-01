@@ -2579,6 +2579,7 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
   bool config_load_logged = false;
   bool ambiguous_auto_selection = false;
   bool virtual_port_provider_warned = false;
+  std::string last_controller_scan_state;
   logger.log(vds::LogScope::Daemon, vds::LogLevel::Info,
              "Windows bridge supervisor started pipe=" + options.pipe);
 
@@ -2677,6 +2678,34 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
 
         const std::vector<HidBluetoothDevice> hid_devices =
             list_hid_bluetooth_devices();
+        std::string scan_state = "HID interfaces=" +
+                                 std::to_string(hid_devices.size());
+        for (const auto &device : hid_devices) {
+          if (!device.profile_valid || device.address.empty()) {
+            continue;
+          }
+          scan_state += " [" + device.name + " address=" + device.address +
+                        " connected=" +
+                        (device.bluetooth_connected ? "yes" : "no") +
+                        " profile=" + std::to_string(device.profile) + "]";
+        }
+        const auto bluetooth_devices = list_bluetooth_controller_devices();
+        scan_state += " Windows Bluetooth controllers=" +
+                      std::to_string(bluetooth_devices.size());
+        for (const auto &device : bluetooth_devices) {
+          if (!device.profile_valid || device.address.empty()) {
+            continue;
+          }
+          scan_state += " [" + device.name + " address=" + device.address +
+                        " connected=" +
+                        (device.bluetooth_connected ? "yes" : "no") +
+                        " HID=" + (device.path.empty() ? "no" : "yes") + "]";
+        }
+        if (scan_state != last_controller_scan_state) {
+          logger.log(vds::LogScope::Bluetooth, vds::LogLevel::Info,
+                     "controller discovery " + scan_state);
+          last_controller_scan_state = std::move(scan_state);
+        }
 
         // Only auto-select a single connected standard DualSense when no
         // explicit configuration exists. Do not persist an implicit selection.
