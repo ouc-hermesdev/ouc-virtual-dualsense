@@ -666,6 +666,7 @@ struct VirtualPort::Impl : public std::enable_shared_from_this<Impl> {
 
   struct PacedReply {
     SOCKET client;
+    std::uint32_t seqnum = 0;
     std::vector<std::uint8_t> bytes;
     std::chrono::steady_clock::time_point enqueued_at{};
     std::uint64_t audio_out_sequence = 0;
@@ -1178,21 +1179,41 @@ void VirtualPort::Impl::handle_import_session(SOCKET client) {
       cmd.transfer_flags = ntoh32(cmd.transfer_flags);
       cmd.transfer_buffer_length = static_cast<std::int32_t>(
           ntoh32(static_cast<std::uint32_t>(cmd.transfer_buffer_length)));
+      cmd.start_frame = static_cast<std::int32_t>(
+          ntoh32(static_cast<std::uint32_t>(cmd.start_frame)));
       cmd.number_of_packets = static_cast<std::int32_t>(
           ntoh32(static_cast<std::uint32_t>(cmd.number_of_packets)));
+      cmd.interval = static_cast<std::int32_t>(
+          ntoh32(static_cast<std::uint32_t>(cmd.interval)));
 
       if (cmd.base.command == kCmdUnlink) {
-        // Best-effort: acknowledge unlink without tracking in-flight URBs
-        // individually. vDS's interrupt/iso endpoints are effectively
-        // always-pending polling loops, so an unlink just means "stop
-        // expecting a reply for that seqnum," which our per-request
-        // synchronous handling already satisfies.
+        // Isochronous completions are deferred by the pacer. Remove a queued
+        // completion when usbip-win2 cancels its original submit sequence,
+        // and report ECONNRESET when the target was still pending.
+        bool cancelled = false;
+        {
+          std::lock_guard<std::mutex> pacer_guard(pacer_mutex);
+          for (auto it = paced_replies.begin(); it != paced_replies.end();) {
+            if (it->second.client == client &&
+                it->second.seqnum == cmd.transfer_flags) {
+              it = paced_replies.erase(it);
+              cancelled = true;
+            } else {
+              ++it;
+            }
+          }
+        }
         UsbipRetUnlink unlink_reply{};
         unlink_reply.base.command = hton32(kRetUnlink);
         unlink_reply.base.seqnum = hton32(cmd.base.seqnum);
+        unlink_reply.status = hton32(static_cast<std::uint32_t>(
+            cancelled ? -104 : 0)); // -ECONNRESET for a canceled submit
         {
           std::lock_guard<std::mutex> send_guard(socket_send_mutex);
           send_exact(client, &unlink_reply, sizeof(unlink_reply));
+        }
+        if (cancelled) {
+          pacer_cv.notify_all();
         }
         continue;
       }
@@ -1738,7 +1759,7 @@ bool VirtualPort::Impl::handle_cmd_submit(
   // observed "dies on the second ISO OUT submission" symptom.
   ret.number_of_packets =
       hton32(static_cast<std::uint32_t>(ret.number_of_packets));
-  ret.start_frame = hton32(0);
+  ret.start_frame = hton32(static_cast<std::uint32_t>(cmd.start_frame));
   ret.error_count = hton32(0);
 
   // Isochronous replies (audio OUT = speaker/haptics, audio IN = mic) are
@@ -1783,10 +1804,14 @@ bool VirtualPort::Impl::handle_cmd_submit(
       const auto now = std::chrono::steady_clock::now();
       if (anchor == std::chrono::steady_clock::time_point{} ||
           anchor < now - std::chrono::milliseconds(250)) {
-        anchor = now; // stream (re)start: first URB completes now
+        anchor = now;
       }
-      const auto due = anchor;
+      // A submitted isochronous URB completes after its packet frames have
+      // elapsed. usbip-win2 relies on that first 10 ms completion to keep
+      // the Windows audio clock moving at real time.
       anchor += std::chrono::milliseconds(cmd.number_of_packets);
+      const auto due = anchor;
+      paced.seqnum = cmd.base.seqnum;
       paced_replies.emplace(due, std::move(paced));
     }
     pacer_cv.notify_all();
