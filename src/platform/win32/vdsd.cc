@@ -2687,7 +2687,9 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
           scan_state += " [" + device.name + " address=" + device.address +
                         " connected=" +
                         (device.bluetooth_connected ? "yes" : "no") +
-                        " profile=" + std::to_string(device.profile) + "]";
+                        " profile=" + std::to_string(device.profile) +
+                        " HidHideRecovery=" +
+                        (device.hidhide_recovered ? "yes" : "no") + "]";
         }
         const auto bluetooth_devices = list_bluetooth_controller_devices();
         scan_state += " Windows Bluetooth controllers=" +

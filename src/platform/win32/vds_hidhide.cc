@@ -321,6 +321,14 @@ void register_daemon() {
   }
 }
 
+bool unhide_device_if_hidden(const std::string &instance_path) {
+  if (instance_path.empty() || !device_is_hidden(instance_path)) {
+    return false;
+  }
+  run_cli({L"--dev-unhide", utf16_from_utf8(instance_path)});
+  return true;
+}
+
 DeviceGuard::DeviceGuard(std::string instance_path, Logger &logger)
     : instance_path_(std::move(instance_path)), logger_(logger) {
   if (instance_path_.empty()) {

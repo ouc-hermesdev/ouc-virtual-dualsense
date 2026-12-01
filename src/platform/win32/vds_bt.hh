@@ -44,6 +44,7 @@ struct HidBluetoothDevice {
   std::uint32_t profile = VDS_PROFILE_DS5;
   bool profile_valid = false;
   bool bluetooth_connected = false;
+  bool hidhide_recovered = false;
 };
 
 std::optional<HidBluetoothDevice>

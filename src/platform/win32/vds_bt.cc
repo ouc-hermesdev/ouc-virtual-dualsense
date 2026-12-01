@@ -37,6 +37,7 @@
 #include "vds_bt.hh"
 #include "vds_common.hh"
 #include "vds_io.hh"
+#include "vds_hidhide.hh"
 #include "vds_profile.hh"
 #include "vds_protocol.hh"
 #include "vds_win32.hh"
@@ -850,11 +851,18 @@ private:
 
 std::optional<std::string>
 hid_device_path_matches(const std::string &path,
-                        const std::string &address_filter) {
+                        const std::string &address_filter,
+                        DWORD *open_error = nullptr) {
+  if (open_error != nullptr) {
+    *open_error = ERROR_SUCCESS;
+  }
   UniqueHandle query_handle(CreateFileA(path.c_str(), 0, kDeviceShareMode,
                                         nullptr, OPEN_EXISTING,
                                         FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!query_handle) {
+    if (open_error != nullptr) {
+      *open_error = GetLastError();
+    }
     return std::nullopt;
   }
 
@@ -1034,10 +1042,6 @@ std::vector<HidBluetoothDevice> list_hid_bluetooth_devices() {
     }
 
     const std::string path = detail->DevicePath;
-    if (!hid_device_path_matches(path, {})) {
-      continue;
-    }
-
     auto compact_address = extract_bluetooth_address_from_hid_path(path);
     if (!compact_address) {
       compact_address =
@@ -1045,6 +1049,28 @@ std::vector<HidBluetoothDevice> list_hid_bluetooth_devices() {
     }
     if (!compact_address) {
       continue;
+    }
+
+    const std::string instance_path =
+        device_instance_path(device_info.DevInst);
+    const std::string address = colon_bluetooth_address(*compact_address);
+    const auto info = query_bluetooth_device_info(address);
+    DWORD hid_open_error = ERROR_SUCCESS;
+    bool hidhide_recovered = false;
+    if (!hid_device_path_matches(path, {}, &hid_open_error)) {
+      // A previous interrupted vDS session can leave this exact connected
+      // controller hidden in HidHide. Clear only that stale device rule, then
+      // retry opening its Bluetooth HID collection. Other hidden devices and
+      // the global cloak setting remain untouched.
+      if (hid_open_error != ERROR_ACCESS_DENIED || !info ||
+          !info->fConnected ||
+          !vds::win::hidhide::unhide_device_if_hidden(instance_path)) {
+        continue;
+      }
+      hidhide_recovered = true;
+      if (!hid_device_path_matches(path, {})) {
+        continue;
+      }
     }
 
     UniqueHandle query_handle(CreateFileA(path.c_str(), 0, kDeviceShareMode,
@@ -1062,8 +1088,6 @@ std::vector<HidBluetoothDevice> list_hid_bluetooth_devices() {
     const std::uint32_t profile = attributes.ProductID == VDS_DSE_PRODUCT_ID
                                       ? VDS_PROFILE_DSE
                                       : VDS_PROFILE_DS5;
-    const std::string address = colon_bluetooth_address(*compact_address);
-    const auto info = query_bluetooth_device_info(address);
     std::string name = info ? utf8_from_wide(info->szName) : std::string{};
     if (name.empty()) {
       name = default_bluetooth_device_name(profile);
@@ -1078,12 +1102,13 @@ std::vector<HidBluetoothDevice> list_hid_bluetooth_devices() {
     }
     devices.push_back(HidBluetoothDevice{
         .path = path,
-        .instance_path = device_instance_path(device_info.DevInst),
+        .instance_path = instance_path,
         .address = address,
         .name = std::move(name),
         .profile = profile,
         .profile_valid = true,
         .bluetooth_connected = !info || info->fConnected != FALSE,
+        .hidhide_recovered = hidhide_recovered,
     });
   }
   return devices;

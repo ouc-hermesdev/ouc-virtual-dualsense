@@ -14,6 +14,7 @@ namespace vds::win::hidhide {
 bool provider_available();
 std::string provider_path();
 void register_daemon();
+bool unhide_device_if_hidden(const std::string &instance_path);
 
 class DeviceGuard {
 public:
