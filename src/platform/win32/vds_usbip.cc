@@ -667,6 +667,8 @@ struct VirtualPort::Impl : public std::enable_shared_from_this<Impl> {
   struct PacedReply {
     SOCKET client;
     std::vector<std::uint8_t> bytes;
+    std::chrono::steady_clock::time_point enqueued_at{};
+    std::uint64_t audio_out_sequence = 0;
   };
   std::thread iso_pacer_thread;
   std::mutex pacer_mutex;
@@ -675,6 +677,7 @@ struct VirtualPort::Impl : public std::enable_shared_from_this<Impl> {
       paced_replies;
   std::chrono::steady_clock::time_point iso_out_next_due{};
   std::chrono::steady_clock::time_point iso_in_next_due{};
+  std::uint64_t audio_out_reply_count = 0;
   std::mutex socket_send_mutex;
   void iso_pacer_loop();
 
@@ -1034,11 +1037,31 @@ void VirtualPort::Impl::iso_pacer_loop() {
     PacedReply reply = std::move(it->second);
     paced_replies.erase(it);
     lk.unlock();
+    const auto dequeued_at = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point send_started_at;
+    bool send_ok = false;
     {
       std::lock_guard<std::mutex> send_guard(socket_send_mutex);
+      send_started_at = std::chrono::steady_clock::now();
       // Failure just means the client went away; the session loop notices
       // on its own recv path, nothing to do here.
-      send_exact(reply.client, reply.bytes.data(), reply.bytes.size());
+      send_ok = send_exact(reply.client, reply.bytes.data(), reply.bytes.size());
+    }
+    if (reply.audio_out_sequence != 0 &&
+        (reply.audio_out_sequence <= 10 || reply.audio_out_sequence % 50 == 0)) {
+      const auto sent_at = std::chrono::steady_clock::now();
+      const auto us = [](auto duration) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+      };
+      logger.log(
+          LogScope::Usb, send_ok ? LogLevel::Info : LogLevel::Warn,
+          "USB/IP audio OUT RET_SUBMIT sequence=" +
+              std::to_string(reply.audio_out_sequence) +
+              " enqueue_to_dequeue_us=" + std::to_string(us(dequeued_at - reply.enqueued_at)) +
+              " due_lateness_us=" + std::to_string(us(dequeued_at - due)) +
+              " socket_lock_wait_us=" + std::to_string(us(send_started_at - dequeued_at)) +
+              " send_us=" + std::to_string(us(sent_at - send_started_at)) +
+              " sent=" + (send_ok ? "yes" : "no"));
     }
     lk.lock();
   }
@@ -1737,6 +1760,10 @@ bool VirtualPort::Impl::handle_cmd_submit(
   if (pace_out || pace_in) {
     PacedReply paced{};
     paced.client = client;
+    paced.enqueued_at = std::chrono::steady_clock::now();
+    if (pace_out) {
+      paced.audio_out_sequence = ++audio_out_reply_count;
+    }
     const std::size_t data_len = pace_in ? reply_data.size() : 0;
     const std::size_t iso_len =
         reply_iso.size() * sizeof(UsbipIsoPacketDescriptor);
