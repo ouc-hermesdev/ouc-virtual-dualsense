@@ -2680,47 +2680,50 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
         const std::vector<HidBluetoothDevice> hid_devices =
             list_hid_bluetooth_devices();
 
-        // HidHide may make an active interface disappear from discovery.
-        // Keep the automatic selection until the worker exits or an explicit
-        // configuration takes over. Transport I/O detects disconnection.
+        // Keep active automatic workers selected because HidHide can hide
+        // their interfaces from subsequent discovery scans. Add every other
+        // connected DualSense controller as an independent virtual port.
         const bool auto_select = options.auto_attach && db.controllers.empty();
-        const auto auto_worker = std::find_if(
-            workers.begin(), workers.end(), [](const auto &worker) {
-              return worker->auto_selected && !worker->stop_requested.load() &&
-                     !worker->done.load();
-            });
-        if (auto_select && auto_worker != workers.end()) {
-          db.controllers.push_back(vds::ControllerConfig{
-              .address = (*auto_worker)->address,
-              .profile = (*auto_worker)->profile,
-              .ports = {},
-          });
-          ambiguous_auto_selection = false;
-        } else if (auto_select) {
-          std::vector<std::string> candidates;
-          for (const auto &device : hid_devices) {
-            if (!device.bluetooth_connected || !device.profile_valid ||
-                device.profile != VDS_PROFILE_DS5 || device.address.empty()) {
+        if (auto_select) {
+          std::vector<std::string> selected_addresses;
+          for (const auto &worker : workers) {
+            if (!worker->auto_selected || worker->stop_requested.load() ||
+                worker->done.load()) {
               continue;
             }
-            const auto address = vds::normalize_bluetooth_address(device.address);
-            if (std::find(candidates.begin(), candidates.end(), address) ==
-                candidates.end()) {
-              candidates.push_back(address);
-            }
-          }
-          if (candidates.size() > 1 && !ambiguous_auto_selection) {
-            logger.log(vds::LogScope::Bluetooth, vds::LogLevel::Warn,
-                       "multiple DualSense controllers connected; use manual configuration");
-          }
-          ambiguous_auto_selection = candidates.size() > 1;
-          if (candidates.size() == 1) {
+            selected_addresses.push_back(worker->address);
             db.controllers.push_back(vds::ControllerConfig{
-                .address = candidates.front(),
-                .profile = vds::ControllerProfile::Ds5,
+                .address = worker->address,
+                .profile = worker->profile,
                 .ports = {},
             });
           }
+
+          std::vector<std::string> candidates;
+          for (const auto &device : hid_devices) {
+            if (!device.bluetooth_connected || !device.profile_valid ||
+                (device.profile != VDS_PROFILE_DS5 &&
+                 device.profile != VDS_PROFILE_DSE) ||
+                device.address.empty()) {
+              continue;
+            }
+            const auto address = vds::normalize_bluetooth_address(device.address);
+            if (std::find(selected_addresses.begin(), selected_addresses.end(),
+                          address) != selected_addresses.end() ||
+                std::find(candidates.begin(), candidates.end(), address) !=
+                    candidates.end()) {
+              continue;
+            }
+            candidates.push_back(address);
+            db.controllers.push_back(vds::ControllerConfig{
+                .address = address,
+                .profile = device.profile == VDS_PROFILE_DSE
+                               ? vds::ControllerProfile::Dse
+                               : vds::ControllerProfile::Ds5,
+                .ports = {},
+            });
+          }
+          ambiguous_auto_selection = false;
         }
 
         for (const auto &worker : workers) {
