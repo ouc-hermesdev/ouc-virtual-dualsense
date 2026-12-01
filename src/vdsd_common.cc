@@ -385,9 +385,8 @@ std::string format_control_list_reply(
   };
 
   std::string reply;
-  for (const auto &controller : db.controllers) {
-    const VdsdControlControllerStatus *status =
-        runtime_status(controller.address);
+  const auto append_controller = [&](const ControllerConfig &controller,
+                                     const VdsdControlControllerStatus *status) {
     const bool connected = status && status->connected;
     reply += "{";
     reply += jsonl_string_field("address", controller.address);
@@ -402,6 +401,17 @@ std::string format_control_list_reply(
     reply += ',';
     reply += jsonl_unsigned_array_field("ports", controller.ports);
     reply += "}\n";
+  };
+  for (const auto &controller : db.controllers) {
+    append_controller(controller, runtime_status(controller.address));
+  }
+  for (const auto &status : controllers) {
+    if (status.connected && status.auto_profile != ControllerProfile::Unspecified &&
+        find_controller_config_by_address(db, status.address) == nullptr) {
+      append_controller({.address = status.address,
+                         .profile = status.auto_profile,
+                         .ports = {}}, &status);
+    }
   }
   return reply;
 }

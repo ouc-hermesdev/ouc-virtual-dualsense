@@ -2041,8 +2041,9 @@ void run_bridge_session(const std::string &device_address,
                         const std::string &virtual_device,
                         const vds::ControllerConfig *selected_config,
                         vds::Logger &logger,
-                        std::atomic_bool *session_stop_requested = nullptr,
-                        const std::atomic_uint32_t *trace_flags = nullptr) {
+                        std::atomic_bool &started,
+                        std::atomic_bool *session_stop_requested,
+                        const std::atomic_uint32_t *trace_flags) {
   if (selected_config == nullptr) {
     throw std::runtime_error("Windows bridge session requires config");
   }
@@ -2106,6 +2107,7 @@ void run_bridge_session(const std::string &device_address,
              "Windows bridge started virtual=" + virtual_device +
                  " bluetooth=" + bluetooth->description());
 
+  started = true;
   std::thread to_bluetooth([&] {
     try {
       virtual_to_bluetooth_loop(virtual_device_handle.get(), *bluetooth, state,
@@ -2171,6 +2173,8 @@ struct BridgeWorker {
   std::thread thread;
   std::atomic_bool stop_requested = false;
   std::atomic_bool done = false;
+  std::atomic_bool started = false;
+  bool auto_selected = false;
 };
 
 class ControlPipeServer {
@@ -2464,7 +2468,8 @@ private:
 };
 
 bool worker_is_connected(const BridgeWorker &worker) {
-  return !worker.done.load() && !worker.stop_requested.load();
+  return worker.started.load() && !worker.done.load() &&
+         !worker.stop_requested.load();
 }
 
 std::string handle_supervisor_control_command(
@@ -2481,6 +2486,8 @@ std::string handle_supervisor_control_command(
         .path = worker_is_connected(*worker)
                     ? vds::win::usbip::endpoint_for_port(worker->port)
                     : "",
+        .auto_profile = worker->auto_selected ? worker->profile
+                                              : vds::ControllerProfile::Unspecified,
     });
   }
 
@@ -2496,7 +2503,7 @@ std::string handle_supervisor_control_command(
   std::vector<vds::VdsdControlPortBinding> port_bindings;
   port_bindings.reserve(workers.size());
   for (const auto &worker : workers) {
-    if (!worker_is_connected(*worker)) {
+    if (worker->done.load() || worker->stop_requested.load()) {
       continue;
     }
     port_bindings.push_back(vds::VdsdControlPortBinding{
@@ -2520,6 +2527,7 @@ void run_configured_bridge_worker(vds::ControllerConfig config,
                                   vds::Logger &logger,
                                   std::atomic_bool &stop_requested,
                                   std::atomic_bool &done,
+                                  std::atomic_bool &started,
                                   std::string &last_error,
                                   const std::atomic_uint32_t &trace_flags) {
   try {
@@ -2529,7 +2537,7 @@ void run_configured_bridge_worker(vds::ControllerConfig config,
     const std::string virtual_device =
         vds::win::usbip::endpoint_for_port(config.ports[0]);
     run_bridge_session(device_address, virtual_device, &config, logger,
-                       &stop_requested, &trace_flags);
+                       started, &stop_requested, &trace_flags);
     if (!g_stop_requested && !stop_requested.load()) {
       last_error = "bridge session ended";
       logger.log(vds::LogScope::Daemon, vds::LogLevel::Warn,
@@ -2672,7 +2680,8 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
 
         // Only auto-select a single connected standard DualSense when no
         // explicit configuration exists. Do not persist an implicit selection.
-        if (options.auto_attach && db.controllers.empty()) {
+        const bool auto_select = options.auto_attach && db.controllers.empty();
+        if (auto_select) {
           std::vector<std::string> candidates;
           for (const auto &device : hid_devices) {
             if (!device.bluetooth_connected || !device.profile_valid ||
@@ -2810,6 +2819,7 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
           worker->device_address = launch.device_address;
           worker->port = launch.port;
           worker->profile = config.profile;
+          worker->auto_selected = auto_select;
           worker->done_event.reset(CreateEventA(nullptr, TRUE, FALSE, nullptr));
           if (!worker->done_event) {
             throw std::runtime_error("failed to create worker event: " +
@@ -2821,7 +2831,7 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
                                         &logger, worker_ptr, &trace_flags] {
             run_configured_bridge_worker(worker_config, device_address, logger,
                                          worker_ptr->stop_requested,
-                                         worker_ptr->done,
+                                         worker_ptr->done, worker_ptr->started,
                                          worker_ptr->last_error, trace_flags);
             SetEvent(worker_ptr->done_event.get());
           });

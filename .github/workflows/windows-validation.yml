@@ -33,7 +33,7 @@ jobs:
           if ($installer.Count -ne 1) { throw 'Expected exactly one installer.' }
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer[0].FullName).Hash.ToLowerInvariant()
           "$hash  $($installer[0].Name)" | Set-Content -Encoding ascii dist/windows/SHA256SUMS.txt
-          Get-Content dist/windows/SHA256SUMS.txt | Add-Content $env:GITHUB_STEP_SUMMARY
+          Get-Content dist/windows/SHA256SUMS.txt | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - name: Validate dependency downloads on Windows
         shell: powershell
         run: |
@@ -47,14 +47,19 @@ jobs:
           $status = Get-MpComputerStatus -ErrorAction Stop
           if (!$status.AntivirusEnabled) { throw "Microsoft Defender antivirus is unavailable." }
           $installer = (Get-ChildItem dist/windows -Filter *.exe).FullName
-          Update-MpSignature -ErrorAction Stop
+          try {
+            Update-MpSignature -ErrorAction Stop
+          } catch {
+            Write-Warning "Defender update failed. Scanning with the installed signatures."
+            if (!$status.AntivirusSignatureVersion) { throw }
+          }
           Start-MpScan -ScanType CustomScan -ScanPath $installer -ErrorAction Stop
           $detections = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join " ") -like "*$installer*" })
           if ($detections.Count -or !(Test-Path -LiteralPath $installer)) {
             throw "Microsoft Defender detected or removed the installer."
           }
           $status = Get-MpComputerStatus
-          "Defender signature version $($status.AntivirusSignatureVersion). No detections for the installer." | Tee-Object -FilePath dist/windows/defender-scan.txt
+          "Defender signature version $($status.AntivirusSignatureVersion), last updated $($status.AntivirusSignatureLastUpdated). No detections for the installer." | Tee-Object -FilePath dist/windows/defender-scan.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-x64-validation
