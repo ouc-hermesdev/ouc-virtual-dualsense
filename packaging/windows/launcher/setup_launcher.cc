@@ -160,6 +160,73 @@ bool process_is_elevated() {
   return ok && elevation.TokenIsElevated != 0;
 }
 
+
+bool vds_is_installed() {
+  HKEY key = nullptr;
+  const LSTATUS open_status = RegOpenKeyExW(
+      HKEY_LOCAL_MACHINE, L"Software\\vDS\\Setup", 0,
+      KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
+  if (open_status != ERROR_SUCCESS) {
+    return false;
+  }
+
+  DWORD type = 0;
+  DWORD size = 0;
+  const LSTATUS query_status =
+      RegQueryValueExW(key, L"InstallDir", nullptr, &type, nullptr, &size);
+  RegCloseKey(key);
+  return query_status == ERROR_SUCCESS &&
+         (type == REG_SZ || type == REG_EXPAND_SZ) && size > sizeof(wchar_t);
+}
+
+enum class SetupChoice { Install, Uninstall, Cancel };
+
+SetupChoice choose_setup_action() {
+  constexpr int kInstallButton = 100;
+  constexpr int kUninstallButton = 101;
+  const bool installed = vds_is_installed();
+  const TASKDIALOG_BUTTON buttons[] = {
+      {kInstallButton,
+       installed ? L"Install or update vDS\\nKeep controller settings and update the application."
+                 : L"Install vDS\\nInstall vDS and its required components."},
+      {kUninstallButton,
+       L"Uninstall vDS\\nRemove the application and service; keep shared USB/IP and HidHide drivers."},
+  };
+
+  TASKDIALOGCONFIG dialog{};
+  dialog.cbSize = sizeof(dialog);
+  dialog.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+  dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+  dialog.pszWindowTitle = L"vDS Setup";
+  dialog.pszMainInstruction = installed ? L"Choose an action for vDS"
+                                        : L"Install vDS";
+  dialog.pszContent = installed
+                          ? L"Choose Install or Uninstall. Uninstall keeps shared drivers and asks whether to remove vDS settings and logs."
+                          : L"vDS is not currently installed. Choose Install to continue.";
+  dialog.pButtons = buttons;
+  dialog.cButtons = installed ? 2 : 1;
+  dialog.nDefaultButton = kInstallButton;
+  dialog.cxWidth = 360;
+
+  int selected_button = 0;
+  const HRESULT result =
+      TaskDialogIndirect(&dialog, &selected_button, nullptr, nullptr);
+  if (FAILED(result)) {
+    std::wstring message = L"Could not show the install/uninstall choices. Error: ";
+    message += std::to_wstring(static_cast<unsigned long>(result));
+    MessageBoxW(nullptr, message.c_str(), L"vDS Setup",
+                MB_OK | MB_ICONERROR);
+    return SetupChoice::Cancel;
+  }
+  if (selected_button == kInstallButton) {
+    return SetupChoice::Install;
+  }
+  if (installed && selected_button == kUninstallButton) {
+    return SetupChoice::Uninstall;
+  }
+  return SetupChoice::Cancel;
+}
+
 void configure_process_ui() {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -838,10 +905,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   configure_process_ui();
 
   bool uninstall = false;
+  bool explicit_uninstall = false;
   for (int index = 1; index < __argc; ++index) {
     if (std::wstring_view(__wargv[index]) == L"--uninstall") {
       uninstall = true;
+      explicit_uninstall = true;
     }
+  }
+
+  // The Settings and Start menu uninstall commands pass --uninstall and go
+  // straight to the removal flow. Opening the normal setup EXE presents
+  // explicit Install/Uninstall choices when vDS is already installed.
+  if (!explicit_uninstall) {
+    const SetupChoice choice = choose_setup_action();
+    if (choice == SetupChoice::Cancel) {
+      return ERROR_CANCELLED;
+    }
+    uninstall = choice == SetupChoice::Uninstall;
   }
 
   if (!process_is_elevated()) {
