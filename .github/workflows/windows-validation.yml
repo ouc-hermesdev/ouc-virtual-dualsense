@@ -19,3 +19,22 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build/windows -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build/windows --config Release --parallel
+      - name: Install pinned WiX CLI
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
+      - name: Package installer
+        shell: pwsh
+        run: |
+          .\packaging\windows\build_installer.ps1 -ToolsDir build/windows/Release -OutputDir dist/windows -Wix "$env:RUNNER_TEMP/wix/wix.exe"
+          $installer = @(Get-ChildItem dist/windows -Filter *.exe)
+          if ($installer.Count -ne 1) { throw 'Expected exactly one installer.' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer[0].FullName).Hash.ToLowerInvariant()
+          "$hash  $($installer[0].Name)" | Set-Content -Encoding ascii dist/windows/SHA256SUMS.txt
+          Get-Content dist/windows/SHA256SUMS.txt | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-x64-validation
+          path: dist/windows/
+          if-no-files-found: error

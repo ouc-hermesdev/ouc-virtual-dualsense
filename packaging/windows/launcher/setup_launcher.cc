@@ -903,9 +903,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const int response = MessageBoxW(
             nullptr,
             L"vDS requires USB/IP and HidHide.\n\n"
-            L"Setup will download the latest stable x64 installers from their "
+            L"Setup will download the pinned x64 installers from their "
             L"official GitHub releases when either dependency is missing. Each "
-            L"download must have a valid Windows digital signature.\n\n"
+            L"download must match the expected SHA-256 and publisher signature.\n\n"
             L"The USB/IP project recommends creating a Windows system restore "
             L"point before installation. Installing USB/IP also temporarily "
             L"restarts USB 3 hubs. Connected USB devices may disconnect, so "

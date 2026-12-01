@@ -92,97 +92,29 @@ function Test-HidHideInstalled {
     -PathType Leaf
 }
 
-function Get-VdsLatestReleaseAsset {
+function Test-VdsDependencyInstaller {
   param(
     [Parameter(Mandatory = $true)]
-    [string]$Repository,
-    [Parameter(Mandatory = $true)]
-    [string]$AssetPattern
-  )
-
-  $ApiUri = "https://api.github.com/repos/$Repository/releases/latest"
-  Write-VdsDependencyLog "query latest stable release: $ApiUri"
-  $Headers = @{
-    Accept = "application/vnd.github+json"
-    "X-GitHub-Api-Version" = "2022-11-28"
-    "User-Agent" = "vDS-Setup"
-  }
-  $Release = Invoke-RestMethod -Uri $ApiUri -Headers $Headers
-  if ($Release.draft -or $Release.prerelease) {
-    throw "GitHub returned a non-stable latest release for $Repository"
-  }
-
-  $Assets = @(
-    $Release.assets |
-      Where-Object { $_.name -match $AssetPattern }
-  )
-  if ($Assets.Count -ne 1) {
-    throw (
-      "expected exactly one x64 installer in the latest $Repository release; " +
-      "found $($Assets.Count)")
-  }
-
-  $Asset = $Assets[0]
-  $ExpectedPrefix = "https://github.com/$Repository/releases/download/"
-  if (!$Asset.browser_download_url.StartsWith(
-      $ExpectedPrefix,
-      [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "refusing an unexpected release URL for $Repository"
-  }
-
-  Write-VdsDependencyLog (
-    "resolved $Repository $($Release.tag_name): $($Asset.name)")
-  return $Asset
-}
-
-function Test-VdsReleaseDigest {
-  param(
-    [Parameter(Mandatory = $true)]
-    [object]$Asset,
+    [object]$Dependency,
     [Parameter(Mandatory = $true)]
     [string]$Path
   )
 
-  $DigestProperty = $Asset.PSObject.Properties["digest"]
-  if (!$DigestProperty -or [string]::IsNullOrWhiteSpace($DigestProperty.Value)) {
-    Write-VdsDependencyLog (
-      "GitHub did not publish a digest for $($Asset.name); " +
-      "using Authenticode verification")
-    return
+  $ActualHash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+  if ($ActualHash -ne $Dependency.Sha256) {
+    throw "SHA-256 mismatch for $($Dependency.Name)"
   }
-
-  if ($DigestProperty.Value -notmatch "^sha256:([0-9a-fA-F]{64})$") {
-    throw "unsupported GitHub release digest for $($Asset.name)"
-  }
-
-  $Expected = $Matches[1]
-  $Actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-  if ($Actual -ne $Expected) {
-    throw "SHA-256 mismatch for $($Asset.name)"
-  }
-  Write-VdsDependencyLog "verified GitHub SHA-256 for $($Asset.name)"
-}
-
-function Test-VdsAuthenticodeSignature {
-  param(
-    [Parameter(Mandatory = $true)]
-    [string]$Path
-  )
 
   $Signature = Get-AuthenticodeSignature -LiteralPath $Path
-  if ($Signature.Status -ne
-      [System.Management.Automation.SignatureStatus]::Valid) {
-    throw (
-      "invalid Authenticode signature for $(Split-Path -Leaf $Path): " +
-      "$($Signature.Status) ($($Signature.StatusMessage))")
+  if ($Signature.Status -ne 'Valid' -or !$Signature.SignerCertificate) {
+    throw "Invalid Authenticode signature for $($Dependency.Name): $($Signature.Status)"
   }
-  if (!$Signature.SignerCertificate) {
-    throw "missing signer certificate for $(Split-Path -Leaf $Path)"
+  $Publisher = $Signature.SignerCertificate.GetNameInfo(
+    [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+  if ($Publisher -cne $Dependency.Publisher) {
+    throw "Unexpected signer for $($Dependency.Name): $Publisher"
   }
-
-  Write-VdsDependencyLog (
-    "verified Authenticode signer for $(Split-Path -Leaf $Path): " +
-    $Signature.SignerCertificate.Subject)
+  Write-VdsDependencyLog "Verified SHA-256 and signer for $($Dependency.Name): $Publisher"
 }
 
 function Save-VdsDependencyInstaller {
@@ -199,21 +131,11 @@ function Save-VdsDependencyInstaller {
     $DependencyIndex * 100 / $DependencyCount)
   $ProgressEnd = [Math]::Floor(
     ($DependencyIndex + 1) * 100 / $DependencyCount)
-  Write-VdsDependencyProgress `
-    -PercentComplete $ProgressStart `
-    -Message "Resolving the latest $($Dependency.Name) release..."
-
-  $Asset = Get-VdsLatestReleaseAsset `
-    -Repository $Dependency.Repository `
-    -AssetPattern $Dependency.AssetPattern
   $Destination = Join-Path $DownloadDir $Dependency.FileName
   Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
 
-  Write-VdsDependencyLog (
-    "download $($Asset.browser_download_url) to $Destination")
-
-  $Request = [System.Net.HttpWebRequest]::Create(
-    $Asset.browser_download_url)
+  Write-VdsDependencyLog "download $($Dependency.Url) to $Destination"
+  $Request = [System.Net.HttpWebRequest]::Create($Dependency.Url)
   $Request.AllowAutoRedirect = $true
   $Request.UserAgent = "vDS-Setup"
   $Response = $null
@@ -288,8 +210,7 @@ function Save-VdsDependencyInstaller {
     -PercentComplete $ProgressEnd `
     -Message "Verifying $($Dependency.Name)..."
 
-  Test-VdsReleaseDigest -Asset $Asset -Path $Destination
-  Test-VdsAuthenticodeSignature -Path $Destination
+  Test-VdsDependencyInstaller -Dependency $Dependency -Path $Destination
   Write-VdsDependencyProgress `
     -PercentComplete $ProgressEnd `
     -Message "$($Dependency.Name) is ready."
@@ -312,7 +233,7 @@ function Install-VdsDependency {
   Write-VdsDependencyProgress `
     -PercentComplete -1 `
     -Message "Verifying the $($Dependency.Name) installer..."
-  Test-VdsAuthenticodeSignature -Path $InstallerPath
+  Test-VdsDependencyInstaller -Dependency $Dependency -Path $InstallerPath
 
   Write-VdsDependencyLog (
     "install $($Dependency.Name): $InstallerPath " +
@@ -344,8 +265,9 @@ function Install-VdsDependency {
 $Dependencies = @(
   [pscustomobject]@{
     Name = "USB/IP"
-    Repository = "vadimgrn/usbip-win2"
-    AssetPattern = "^USBip-[0-9]+(\.[0-9]+){3}-x64\.exe$"
+    Url = "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe"
+    Sha256 = "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a"
+    Publisher = "Cloudyne Systems (Scheibling Consulting AB)"
     FileName = "usbip-win2-installer.exe"
     IsInstalled = { Test-UsbipInstalled }
     Arguments = @(
@@ -358,8 +280,9 @@ $Dependencies = @(
   },
   [pscustomobject]@{
     Name = "HidHide"
-    Repository = "nefarius/HidHide"
-    AssetPattern = "^HidHide_[0-9]+(\.[0-9]+){2}_x64\.exe$"
+    Url = "https://github.com/nefarius/HidHide/releases/download/v1.5.230.0/HidHide_1.5.230_x64.exe"
+    Sha256 = "f4bbbcb82e6258641b887c74bc81c4c5f66e4aa811808dfc304347687b7605f6"
+    Publisher = "Nefarius Software Solutions e.U."
     FileName = "hidhide-installer.exe"
     IsInstalled = { Test-HidHideInstalled }
     Arguments = @("/exenoui", "/qn", "REBOOT=ReallySuppress")

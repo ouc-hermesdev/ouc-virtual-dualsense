@@ -941,7 +941,7 @@ void VirtualPort::Impl::start() {
 
   pipe_server.reset(CreateNamedPipeA(
       pipe_path.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 64 * 1024, 64 * 1024,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 64 * 1024, 64 * 1024,
       0, nullptr));
   if (!pipe_server) {
     throw std::runtime_error("failed to create " + pipe_path);
