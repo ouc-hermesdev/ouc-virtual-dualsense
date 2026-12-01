@@ -103,7 +103,7 @@ struct WireUsbDevice {
   char busid[32];
   std::uint32_t busnum;
   std::uint32_t devnum;
-  std::uint32_t speed; // 3 = USB_SPEED_HIGH
+  std::uint32_t speed; // 2 = USB_SPEED_FULL (1 ms isochronous frame interval)
   std::uint16_t idVendor;
   std::uint16_t idProduct;
   std::uint16_t bcdDevice;
@@ -771,7 +771,7 @@ private:
     std::strncpy(device.busid, port.busid.c_str(), sizeof(device.busid) - 1);
     device.busnum = hton32(1);
     device.devnum = hton32(port.port_index + 1);
-    device.speed = hton32(3);
+    device.speed = hton32(2);
     device.idVendor = hton16(descriptors.idVendor);
     device.idProduct = hton16(descriptors.idProduct);
     device.bcdDevice = hton16(VDS_USB_DEVICE_BCD);
@@ -1101,7 +1101,7 @@ void VirtualPort::Impl::handle_import_session(SOCKET client) {
   std::strncpy(wire_dev.busid, busid.c_str(), sizeof(wire_dev.busid) - 1);
   wire_dev.busnum = hton32(1);
   wire_dev.devnum = hton32(port_index + 1);
-  wire_dev.speed = hton32(3);
+  wire_dev.speed = hton32(2);
   wire_dev.idVendor = hton16(desc.idVendor);
   wire_dev.idProduct = hton16(desc.idProduct);
   wire_dev.bcdDevice = hton16(VDS_USB_DEVICE_BCD);
