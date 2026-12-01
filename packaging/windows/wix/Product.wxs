@@ -25,7 +25,7 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="VdsProgramMenuFolder" Name="vDS">
         <Component Id="cmp_vds_uninstall_shortcut" Guid="{C0B6E2A2-21B4-4FE0-9C88-BA0F394A8247}">
-          <Shortcut Id="VdsUninstallShortcut" Name="Uninstall vDS" Description="Remove vDS while keeping shared USB/IP and HidHide drivers." Target="[CommonAppDataFolder]vDS\\Setup\\vDSSetup.exe" Arguments="--uninstall" WorkingDirectory="[ProgramFiles64Folder]" />
+          <Shortcut Id="VdsUninstallShortcut" Name="Uninstall vDS" Description="Remove vDS while keeping shared USB/IP and HidHide drivers." Target="[CommonAppDataFolder]vDS\\Setup\\vDSSetup.exe" Arguments="--uninstall" WorkingDirectory="INSTALLFOLDER" />
           <RemoveFolder Id="RemoveVdsProgramMenuFolder" On="uninstall" />
           <RegistryValue Root="HKLM" Key="Software\\vDS\\Setup" Name="UninstallShortcut" Type="integer" Value="1" KeyPath="yes" />
         </Component>
