@@ -1,6 +1,9 @@
 name: Build all packages
 
 on:
+  push:
+    branches:
+      - windows11-validation
   workflow_dispatch:
     inputs:
       debian_revision:
