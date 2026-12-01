@@ -681,6 +681,8 @@ struct VirtualPort::Impl : public std::enable_shared_from_this<Impl> {
   std::atomic<int> speaker_gain_q15{1 << 15};
   std::atomic<int> fu_volume_db256{0};
   std::atomic<bool> fu_muted{false};
+  std::uint64_t audio_out_urb_count = 0;
+  std::chrono::steady_clock::time_point last_audio_out_urb_time{};
   void update_speaker_gain();
 };
 
@@ -1589,6 +1591,35 @@ bool VirtualPort::Impl::handle_cmd_submit(
     // Apply the host-set Feature Unit volume to the speaker channels
     // (ch0/1) only; ch2/3 are haptics and must not follow system volume.
     // 4-channel 16-bit interleaved: 8 bytes per frame.
+    const auto now = std::chrono::steady_clock::now();
+    const auto gap_us = last_audio_out_urb_time ==
+                                std::chrono::steady_clock::time_point{}
+                            ? std::int64_t{0}
+                            : std::chrono::duration_cast<std::chrono::microseconds>(
+                                  now - last_audio_out_urb_time)
+                                  .count();
+    last_audio_out_urb_time = now;
+    ++audio_out_urb_count;
+    if (audio_out_urb_count <= 10 || audio_out_urb_count % 50 == 0) {
+      std::size_t min_packet_bytes = out_data.size();
+      std::size_t max_packet_bytes = 0;
+      std::size_t zero_length_packets = 0;
+      for (const auto &descriptor : iso_descriptors) {
+        const auto packet_bytes = static_cast<std::size_t>(descriptor.length);
+        min_packet_bytes = std::min(min_packet_bytes, packet_bytes);
+        max_packet_bytes = std::max(max_packet_bytes, packet_bytes);
+        zero_length_packets += packet_bytes == 0 ? 1u : 0u;
+      }
+      logger.log(
+          LogScope::Usb, LogLevel::Info,
+          "USB/IP audio OUT URB count=" + std::to_string(audio_out_urb_count) +
+              " packets=" + std::to_string(cmd.number_of_packets) +
+              " bytes=" + std::to_string(out_data.size()) +
+              " packet_min=" + std::to_string(min_packet_bytes) +
+              " packet_max=" + std::to_string(max_packet_bytes) +
+              " zero_packets=" + std::to_string(zero_length_packets) +
+              " submit_gap_us=" + std::to_string(gap_us));
+    }
     const int gain_q15 = speaker_gain_q15.load();
     std::vector<std::uint8_t> gained;
     std::span<const std::uint8_t> pcm_to_forward = out_data;
