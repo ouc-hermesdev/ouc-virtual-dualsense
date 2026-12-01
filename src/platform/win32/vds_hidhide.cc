@@ -268,8 +268,22 @@ std::string run_cli(std::initializer_list<std::wstring> arguments) {
                              win32_error_message(GetLastError()));
   }
   if (exit_code != ERROR_SUCCESS) {
-    throw std::runtime_error("HidHideCLI failed with exit code " +
-                             std::to_string(exit_code));
+    while (!output.empty() &&
+           (output.back() == '\r' || output.back() == '\n' ||
+            output.back() == ' ' || output.back() == '\t')) {
+      output.pop_back();
+    }
+    constexpr std::size_t kMaxCliErrorLength = 1024;
+    if (output.size() > kMaxCliErrorLength) {
+      output.resize(kMaxCliErrorLength);
+      output += "...";
+    }
+    std::string message = "HidHideCLI failed with exit code " +
+                         std::to_string(exit_code);
+    if (!output.empty()) {
+      message += ": " + output;
+    }
+    throw std::runtime_error(std::move(message));
   }
   return output;
 }
