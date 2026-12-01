@@ -69,7 +69,10 @@ constexpr std::size_t kAudioPrimeChunks = 24;
 constexpr std::size_t kAudioFreshQueueChunks = 48;
 constexpr std::size_t kAudioLowWatermarkChunks = 0;
 constexpr std::size_t kAudioHighWatermarkChunks = 44;
-constexpr std::size_t kWindowsPcmWindowFrames = vds::kPcmWindowFrames;
+// Windows submits one 10 ms USB audio OUT URB as 10 x 1 ms isochronous
+// packets. The DS5 descriptor is 4-channel, 16-bit PCM, so the observed
+// 3840-byte URB is exactly 480 frames and maps to one 10 ms Opus block.
+constexpr std::size_t kWindowsPcmWindowFrames = vds::kSpeakerOpusFrames;
 constexpr int kWindowsHapticsSampleMin = -128;
 constexpr int kWindowsHapticsSampleMax = 127;
 constexpr auto kAudioOutputBaseInterval = std::chrono::microseconds(
@@ -1049,6 +1052,7 @@ void handle_virtual_frame(HANDLE virtual_device, BluetoothTransport &bluetooth,
   Clock::duration underflow_refill_max_gap{};
   bool haptics_nonzero_first_seen = false;
   bool audio_route_activated = false;
+  bool audio_route_uses_headphones = false;
   bool underflow_refilled = false;
   bool log_dropped_summary = false;
   bool audio_pcm_stream_started = false;
@@ -1099,6 +1103,7 @@ void handle_virtual_frame(HANDLE virtual_device, BluetoothTransport &bluetooth,
       state.next_haptics_send_time = {};
       state.extractor = vds::PcmAudioExtractor{kWindowsPcmWindowFrames};
       audio_route_activated = true;
+      audio_route_uses_headphones = state.headset_plugged;
     }
     chunks = state.extractor.push_usb_audio(frame.payload);
     const auto extract_duration = Clock::now() - extract_start;
@@ -1228,7 +1233,9 @@ void handle_virtual_frame(HANDLE virtual_device, BluetoothTransport &bluetooth,
   if (audio_route_activated) {
     (void)bluetooth.take_output_diagnostics(true);
     logger.log(vds::LogScope::Output, vds::LogLevel::Info,
-               "audio out stream auto-activated by PCM frame");
+               std::string(
+                   "audio out stream auto-activated by PCM frame route=") +
+                   (audio_route_uses_headphones ? "headphones" : "controller"));
     send_bt_state_if_changed(bluetooth, state, logger, bluetooth_mutex);
   }
 }
