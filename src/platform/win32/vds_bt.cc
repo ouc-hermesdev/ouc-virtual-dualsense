@@ -988,8 +988,12 @@ std::string device_instance_path(DEVINST devinst) {
 } // namespace
 
 std::unique_ptr<BluetoothTransport>
-make_hid_bluetooth_transport(const HidBluetoothDevice &device) {
-  return std::make_unique<HidBluetoothTransport>(device.path, device.address);
+make_hid_bluetooth_transport(const std::string &address) {
+  const auto device = find_hid_bluetooth_device(address);
+  if (!device) {
+    throw std::runtime_error("no matching Windows Bluetooth transport");
+  }
+  return std::make_unique<HidBluetoothTransport>(device->path, device->address);
 }
 
 std::vector<HidBluetoothDevice> list_hid_bluetooth_devices() {
@@ -1151,6 +1155,24 @@ std::vector<HidBluetoothDevice> list_bluetooth_controller_devices() {
                              win32_error_message(error));
   }
   return devices;
+}
+
+std::optional<HidBluetoothDevice>
+find_hid_bluetooth_device(const std::string &address) {
+  if (!is_bluetooth_address(address)) {
+    return std::nullopt;
+  }
+
+  const std::string address_filter = compact_bluetooth_address(address);
+  std::vector<HidBluetoothDevice> devices = list_hid_bluetooth_devices();
+  const auto match = std::find_if(
+      devices.begin(), devices.end(), [&](const HidBluetoothDevice &device) {
+        return compact_bluetooth_address(device.address) == address_filter;
+      });
+  if (match == devices.end()) {
+    return std::nullopt;
+  }
+  return std::move(*match);
 }
 
 std::string describe_bluetooth_lookup(const std::string &address) {

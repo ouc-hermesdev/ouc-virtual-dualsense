@@ -2060,12 +2060,10 @@ void run_bridge_session(const std::string &device_address,
     throw std::runtime_error("failed to open Bluetooth controller: " +
                              discovery_error);
   }
-  // Open the discovered HID interface before cloaking changes its visibility.
-  // Keep the guard alive until the transport closes its handles.
-  std::unique_ptr<vds::win::hidhide::DeviceGuard> hidden_device;
+  std::unique_ptr<vds::win::hidhide::DeviceGuard> hidden_device =
+      vds::win::hidhide::hide_device(device->instance_path, logger);
   std::unique_ptr<BluetoothTransport> bluetooth =
-      make_hid_bluetooth_transport(*device);
-  hidden_device = vds::win::hidhide::hide_device(device->instance_path, logger);
+      make_hid_bluetooth_transport(device_address);
   std::unique_ptr<vds::win::usbip::VirtualPort> virtual_port =
       vds::win::usbip::open_virtual_port(profile, selected_config->ports[0],
                                          logger);

@@ -46,10 +46,12 @@ struct HidBluetoothDevice {
   bool bluetooth_connected = false;
 };
 
+std::optional<HidBluetoothDevice>
+find_hid_bluetooth_device(const std::string &address);
 std::vector<HidBluetoothDevice> list_hid_bluetooth_devices();
 std::vector<HidBluetoothDevice> list_bluetooth_controller_devices();
 std::string describe_bluetooth_lookup(const std::string &address);
 std::unique_ptr<BluetoothTransport>
-make_hid_bluetooth_transport(const HidBluetoothDevice &device);
+make_hid_bluetooth_transport(const std::string &address);
 
 } // namespace vds::win
