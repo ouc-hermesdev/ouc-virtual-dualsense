@@ -104,6 +104,12 @@ constexpr std::size_t kUsbInputHeadsetOffset = 54;
 constexpr std::uint8_t kUsbInputHeadphonesPluggedMask = 0x01;
 constexpr std::uint8_t kUsbInputMicPluggedMask = 0x02;
 constexpr std::uint8_t kUsbInputMuteButtonMask = 0x04;
+// The Windows virtual audio endpoint is intended for headphones plugged into
+// the DualSense. Bluetooth input reports may omit the physical jack state, so
+// do not let a missing headset-detect bit redirect game audio to the tiny
+// controller speaker. The explicit diagnostic tone still supports speaker
+// selection through waveout_speaker_selected.
+constexpr bool kWindowsDefaultAudioRouteHeadphones = true;
 constexpr std::uint32_t kSpeakerWaveoutFrequencyHz = 1000;
 constexpr std::uint32_t kSpeakerWaveoutPeriodFrames =
     VDS_AUDIO_SAMPLE_RATE / kSpeakerWaveoutFrequencyHz;
@@ -772,7 +778,9 @@ void handle_virtual_frame(HANDLE virtual_device, BluetoothTransport &bluetooth,
           state.waveout_active = false;
         }
         state.output_state.set_audio_out_stream_active(
-            active || state.waveout_active, state.headset_plugged);
+            active || state.waveout_active,
+            state.waveout_active ? !state.waveout_speaker_selected
+                                 : kWindowsDefaultAudioRouteHeadphones);
         state.audio_out_stream_active = active;
         state.audio_pcm_stream_active = false;
         state.audio_stream_had_pcm = false;
@@ -871,7 +879,7 @@ void handle_virtual_frame(HANDLE virtual_device, BluetoothTransport &bluetooth,
       if (applied && (state.audio_out_stream_active || state.waveout_active)) {
         state.output_state.set_audio_out_stream_active(
             true, state.waveout_active ? !state.waveout_speaker_selected
-                                       : state.headset_plugged);
+                                       : kWindowsDefaultAudioRouteHeadphones);
       }
     }
     std::string message =
@@ -1065,7 +1073,7 @@ void handle_virtual_frame(HANDLE virtual_device, BluetoothTransport &bluetooth,
     if (reset_audio_route) {
       state.waveout_active = false;
       state.output_state.set_audio_out_stream_active(true,
-                                                     state.headset_plugged);
+          kWindowsDefaultAudioRouteHeadphones);
       state.audio_out_stream_active = true;
       state.audio_pcm_stream_active = false;
       state.audio_stream_had_pcm = false;
@@ -1103,7 +1111,7 @@ void handle_virtual_frame(HANDLE virtual_device, BluetoothTransport &bluetooth,
       state.next_haptics_send_time = {};
       state.extractor = vds::PcmAudioExtractor{kWindowsPcmWindowFrames};
       audio_route_activated = true;
-      audio_route_uses_headphones = state.headset_plugged;
+      audio_route_uses_headphones = kWindowsDefaultAudioRouteHeadphones;
     }
     chunks = state.extractor.push_usb_audio(frame.payload);
     const auto extract_duration = Clock::now() - extract_start;
@@ -1352,7 +1360,7 @@ void handle_bluetooth_frame(HANDLE virtual_device,
           if (state.audio_out_stream_active || state.waveout_active) {
             state.output_state.set_audio_out_stream_active(
                 true, state.waveout_active ? !state.waveout_speaker_selected
-                                           : state.headset_plugged);
+                                           : kWindowsDefaultAudioRouteHeadphones);
             output_state_changed = true;
           }
         }
@@ -1575,7 +1583,7 @@ Clock::duration flush_pending_audio_chunk(BluetoothTransport &bluetooth,
         packet = state.haptics_builder.build_packet(
             chunk.haptics, chunk.speaker, state.output_state.state(), true,
             state.waveout_active ? !state.waveout_speaker_selected
-                                 : state.headset_plugged);
+                                 : kWindowsDefaultAudioRouteHeadphones);
         sending_concealment = true;
         scheduled_send_time =
             state.next_haptics_send_time == Clock::time_point{}
@@ -1624,7 +1632,7 @@ Clock::duration flush_pending_audio_chunk(BluetoothTransport &bluetooth,
         state.audio_pcm_stream_active = false;
         if (!state.waveout_active) {
           state.output_state.set_audio_out_stream_active(false,
-                                                         state.headset_plugged);
+              kWindowsDefaultAudioRouteHeadphones);
           state.audio_out_stream_active = false;
           state.audio_jitter_buffering = false;
           state.audio_queue_empty_since = {};
@@ -1683,7 +1691,7 @@ Clock::duration flush_pending_audio_chunk(BluetoothTransport &bluetooth,
       }
       const bool route_headset = state.waveout_active
                                      ? !state.waveout_speaker_selected
-                                     : state.headset_plugged;
+                                     : kWindowsDefaultAudioRouteHeadphones;
       packet = state.haptics_builder.build_packet(haptics, chunk.speaker,
                                                   state.output_state.state(),
                                                   true, route_headset);
