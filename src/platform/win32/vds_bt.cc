@@ -850,14 +850,7 @@ private:
 
 std::optional<std::string>
 hid_device_path_matches(const std::string &path,
-                        const std::string &address_filter,
-                        bool require_bluetooth_path_metadata) {
-  const std::string lower_path = lowercase_ascii(path);
-  if (require_bluetooth_path_metadata &&
-      lower_path.find(kBtHidServiceUuid) == std::string::npos) {
-    return std::nullopt;
-  }
-
+                        const std::string &address_filter) {
   UniqueHandle query_handle(CreateFileA(path.c_str(), 0, kDeviceShareMode,
                                         nullptr, OPEN_EXISTING,
                                         FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -888,8 +881,8 @@ hid_device_path_matches(const std::string &path,
     return std::nullopt;
   }
 
-  if (require_bluetooth_path_metadata && !address_filter.empty() &&
-      lower_path.find(address_filter) == std::string::npos) {
+  if (!address_filter.empty() &&
+      lowercase_ascii(path).find(address_filter) == std::string::npos) {
     return std::nullopt;
   }
   return path;
@@ -1041,7 +1034,7 @@ std::vector<HidBluetoothDevice> list_hid_bluetooth_devices() {
     }
 
     const std::string path = detail->DevicePath;
-    if (!hid_device_path_matches(path, {}, true)) {
+    if (!hid_device_path_matches(path, {})) {
       continue;
     }
 
