@@ -144,7 +144,7 @@ function Save-VdsDependencyInstaller {
   try {
     $Response = $Request.GetResponse()
     if ($Response.ResponseUri.Scheme -ne "https") {
-      throw "refusing a non-HTTPS redirect for $($Asset.name)"
+      throw "refusing a non-HTTPS redirect for $($Dependency.Name)"
     }
 
     $ContentLength = $Response.ContentLength

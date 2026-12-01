@@ -413,6 +413,7 @@ function Build-NativeLauncher {
   $Args = @(
     "/nologo",
     "/EHsc",
+    "/MT",
     "/std:c++17",
     "/W4",
     "/DUNICODE",
@@ -454,6 +455,7 @@ function Build-NativeDll {
   $Args = @(
     "/nologo",
     "/EHsc",
+    "/MT",
     "/std:c++17",
     "/W4",
     "/DUNICODE",

@@ -2569,6 +2569,7 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
   bool reload_requested = false;
   bool scan_requested = true;
   bool config_load_logged = false;
+  bool ambiguous_auto_selection = false;
   bool virtual_port_provider_warned = false;
   logger.log(vds::LogScope::Daemon, vds::LogLevel::Info,
              "Windows bridge supervisor started pipe=" + options.pipe);
@@ -2624,10 +2625,10 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
       scan_requested = true;
     }
 
-    if (std::any_of(worker_failure_backoffs.begin(),
-                    worker_failure_backoffs.end(), [](const auto &backoff) {
-                      return Clock::now() >= backoff.retry_after;
-                    })) {
+    const auto now_before_scan = Clock::now();
+    if (std::erase_if(worker_failure_backoffs, [now_before_scan](const auto &backoff) {
+          return now_before_scan >= backoff.retry_after;
+        }) != 0) {
       scan_requested = true;
     }
 
@@ -2684,6 +2685,11 @@ void run_bridge_supervisor(const Options &options, vds::Logger &logger) {
               candidates.push_back(address);
             }
           }
+          if (candidates.size() > 1 && !ambiguous_auto_selection) {
+            logger.log(vds::LogScope::Bluetooth, vds::LogLevel::Warn,
+                       "multiple DualSense controllers connected; use manual configuration");
+          }
+          ambiguous_auto_selection = candidates.size() > 1;
           if (candidates.size() == 1) {
             db.controllers.push_back(vds::ControllerConfig{
                 .address = candidates.front(),
